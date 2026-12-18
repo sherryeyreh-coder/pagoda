@@ -223,6 +223,18 @@ html:lang(en){--serif:Georgia,"Times New Roman",serif;--sans:"Avenir Next",syste
 }
 @media(max-height:530px) and (max-aspect-ratio:4/5){.opening{top:auto;bottom:4%;left:0}.lyric{display:none}.startbox{margin-top:10px}}
 </style>
+<style>#loading{background:radial-gradient(ellipse at 50% 49%,#483224 0,#281c14 56%,#1b1410 100%);gap:16px}
+#loading .bar{width:clamp(160px,34vw,258px);height:2px;background:#ebc18c31;position:relative;margin:12px 0 0}
+#loading #loadMark{height:100%;width:3%;display:block;transition:width .48s ease-out;background:linear-gradient(90deg,#ac6337,#ffd796);position:relative;box-shadow:0 0 10px #db862873}
+#loadMark:after{position:absolute;content:"";width:6px;height:6px;background:#ffdd9e;transform:rotate(45deg);top:-2px;right:-3px}
+#loading #progress{font-size:14px;letter-spacing:.05em;line-height:1.64}
+#loading #loadHint{font:13px/1.85 var(--sans);max-width:min(82vw,545px);min-height:44px;text-align:center;color:#f4e6cebb;white-space:pre-line}
+#retry{border:1px solid #b99871;padding:10px 27px;border-radius:4px;background:#923621;font-size:15px;color:#ffe9c4;cursor:pointer}
+#loading:not(.failed) #retry{display:none}
+.loading #loading .towersign{animation:breathe 3s ease-in-out infinite}
+@keyframes breathe{0%,100%{opacity:.66}50%{opacity:1}}
+@media(max-height:400px){#loading{gap:10px}#loading span{font-size:34px}#loading .towersign{height:54px}}
+</style>
 </head>
 <body class="home loading">
 <canvas id="game" aria-label="可自由行走的应县木塔三维场景" tabindex="-1"></canvas>
@@ -296,20 +308,104 @@ html:lang(en){--serif:Georgia,"Times New Roman",serif;--sans:"Avenir Next",syste
 <div id="veil" hidden><section id="sheet" role="dialog" aria-modal="true" tabindex="-1"><button aria-label="关闭" id="cross"><svg><use href="#close"/></svg></button><div id="paper"></div></section></div>
 <div id="notice" role="status"></div>
 <div id="fade"></div>
-<div id="loading"><svg class="towersign"><use href="#tower"/></svg><span>应县木塔</span><small id="progress">正在开启山门</small></div>
+<div id="loading">
+ <svg class="towersign"><use href="#tower"/></svg>
+ <span>应县木塔</span>
+ <div class="bar"><i id="loadMark"></i></div>
+ <small id="progress" role="status" aria-live="polite">正在开启山门</small>
+ <div id="loadHint"></div>
+ <button id="retry" type="button" hidden>重试</button>
+ <noscript>开启 JavaScript 即可游玩。Please enable JavaScript to play.</noscript>
+</div>
+
 <script>
 (function(){
- const lang=new URLSearchParams(location.search).get('lang')
- const en=lang==='en'||(lang!=='zh'&&!/^zh/i.test(navigator.language))
- const label=document.getElementById('progress')
- if(en){document.documentElement.lang='en';label.textContent='Loading the pagoda…'}
- const script=document.createElement('script')
- script.src='./walk.js?v=ddbeeb383381'
- script.onerror=function(){label.textContent=en?'Download interrupted. Refresh to try again.':'下载中断，请刷新重试。'}
- document.head.appendChild(script)
+ const pref=new URLSearchParams(location.search).get('lang')
+ const en=pref==='en'||(pref!=='zh'&&location.protocol!=='file:'&&!/^zh/i.test(navigator.language))
+ const el=id=>document.getElementById(id),label=el('progress'),hint=el('loadHint'),bar=el('loadMark'),retry=el('retry')
+ if(en)document.documentElement.lang='en'
+ const touch=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0
+ const tips=en?[
+   touch?'Walk with the joystick and swipe to look around.':'Walk with WASD and drag to look around.',
+   'Auto-walk takes you to the next seal.',
+   'The first stairs are on the left past the south gate.',
+   'Open the floor map to go straight to the fifth floor.'
+ ]:[
+   touch?'左下摇杆行走，划动画面环顾。':'用 WASD 行走，拖动画面环顾。',
+   '选择「自动寻印」，沿木梯逐层登塔。',
+   '走进南门后往左看，第一段木梯就在西南角。',
+   '打开游览图，可直达五层南廊。'
+ ]
+ const packs=["./gallery-0.js?v=b99e83b7c8","./gallery-1.js?v=ab5e5126f7","./gallery-2.js?v=4e4a8617a6","./gallery-3.js?v=4e697a9680"], engine="./walk.js?v=4e11799b55", assets=Object.create(null),loaded=new Set()
+ const urls=[...packs,engine],failed=new Set(),pending=Object.create(null)
+ let start,started=false,tip=0
+ hint.textContent=tips[0]
+ const cycle=setInterval(()=>{if(!failed.size)hint.textContent=tips[++tip%tips.length]},4700)
+ const drawing=()=>{
+   const count=loaded.size
+   bar.style.width=Math.max(3,count*18)+'%'
+   if(!failed.size)label.textContent=(en?'Loading the pagoda':'正在载入木塔')+'　'+count+' / '+urls.length
+   if(count===urls.length&&!started){
+    started=true
+    clearInterval(cycle)
+    label.textContent=en?'Building the galleries…':'铺设木梯与回廊'
+    const ready=new MutationObserver(()=>{
+      if(document.body.dataset.ready){bar.style.width='100%';ready.disconnect();hint.textContent=''}
+    })
+    ready.observe(document.body,{attributes:true,attributeFilter:['data-ready']})
+    start(assets)
+    delete window.pagodaLoad
+    delete window.pagodaRun
+   }
+ }
+ window.pagodaLoad=(k,data)=>{if(loaded.has(k))return;Object.assign(assets,data);loaded.add(k);recovered(k);drawing()}
+ window.pagodaRun=fn=>{start=fn;loaded.add(packs.length);recovered(packs.length);drawing()}
+ function recovered(id){
+   delete pending[id]
+   if(failed.delete(id)&&!failed.size){el('loading').classList.remove('failed');retry.hidden=true;hint.textContent=tips[tip%tips.length]}
+ }
+ function fetchOne(id,n=0){
+   if(loaded.has(id)||started)return
+   const element=document.createElement('script')
+   pending[id]=element
+   element.src=urls[id]+(n?'&attempt='+n:'')
+   element.async=true
+   element.onload=()=>{if(!loaded.has(id)&&!started)element.onerror()}
+   element.onerror=()=>{
+     if(pending[id]!==element)return
+     delete pending[id]
+     element.remove()
+     if(loaded.has(id))return
+     if(n<2){setTimeout(()=>fetchOne(id,n+1),n?2300:900);return}
+     failed.add(id)
+     el('loading').classList.add('failed')
+     label.textContent=en?'Download interrupted':'下载暂时中断'
+     retry.textContent=en?'Try again':'继续下载'
+     retry.hidden=false
+     hint.textContent=en?'Check your connection, then retry the missing files.':'请检查网络，已完成的部分无需重下。'
+   }
+   document.head.appendChild(element)
+   setTimeout(()=>{
+     if(loaded.has(id)||pending[id]!==element||started)return
+     failed.add(id);el('loading').classList.add('failed')
+     hint.textContent=en?'Still downloading. You can retry the remaining files.':'网速较慢，可以继续等待或重试剩余的部分。'
+     retry.textContent=en?'Retry':'重新连接';retry.hidden=false
+   },30000)
+ }
+ retry.onclick=()=>{
+   retry.hidden=true
+   const ids=[...failed]
+   failed.clear();el('loading').classList.remove('failed')
+   hint.textContent=tips[tip%tips.length];drawing()
+   for(let id of ids){pending[id]?.remove();fetchOne(id)}
+ }
+ function online(){if(failed.size&&!started)retry.click()}
+ addEventListener('online',online)
+ drawing()
+ urls.forEach((url,id)=>fetchOne(id))
 })()
-</script><noscript>开启 JavaScript 即可游玩。Please enable JavaScript to play.</noscript>
 
+</script>
 <!-- MIT License
 
 Copyright (c) 2023 Arjun Barrett
